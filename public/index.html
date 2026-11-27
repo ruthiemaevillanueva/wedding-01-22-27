@@ -1,0 +1,1542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SnapDrop — Shared QR Photo Wall</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    .qr-container img,
+    .qr-container canvas {
+      margin: 0 auto;
+      border-radius: 0.75rem;
+      max-width: 100%;
+      height: auto;
+    }
+    .drop-active {
+      border-color: #4f46e5 !important;
+      background-color: #eef2ff !important;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.25s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- Top Navigation -->
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+          <i data-lucide="camera" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 id="headerEventTitle" class="text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate">
+            Summer Gathering 2026
+          </h1>
+          <p class="text-xs text-slate-500 hidden sm:block">
+            Scan QR to send photos to the live wall
+          </p>
+        </div>
+      </div>
+
+      <!-- View Switcher -->
+      <div class="flex items-center bg-slate-100 p-1 rounded-xl shrink-0" role="tablist" aria-label="View mode">
+        <button id="tabHostBtn" type="button" role="tab" aria-selected="true"
+          class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 bg-white text-indigo-600 shadow-sm">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+          <span>Host Wall</span>
+        </button>
+        <button id="tabGuestBtn" type="button" role="tab" aria-selected="false"
+          class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 text-slate-600 hover:text-slate-900">
+          <i data-lucide="upload" class="w-4 h-4"></i>
+          <span>Guest Upload</span>
+        </button>
+      </div>
+
+      <!-- Quick Actions -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="openQrModalBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold transition shadow-sm">
+          <i data-lucide="qr-code" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Show QR</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+
+    <!-- HOST WALL VIEW -->
+    <section id="hostView" class="space-y-6">
+
+      <!-- Top Dashboard Grid: QR Share Card + Event Controls -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+
+        <!-- QR Code Card -->
+        <div class="lg:col-span-4 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700">
+                <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                Wall Active
+              </span>
+              <h2 class="mt-2 text-lg font-bold text-slate-900">Scan to Send Photos</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Guests scan this QR code to open the upload page.</p>
+            </div>
+            <button id="expandQrBtn" type="button" title="Fullscreen QR"
+              class="p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition">
+              <i data-lucide="maximize-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+
+          <div class="my-4 flex flex-col items-center justify-center bg-slate-50 border border-slate-100 rounded-xl p-4">
+            <div id="hostQrBox" class="qr-container bg-white p-3 rounded-xl shadow-sm"></div>
+            <p id="qrUrlCaption" class="mt-2.5 text-[11px] text-slate-500 font-mono break-all text-center max-w-full line-clamp-2"></p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="copyLinkBtn" type="button"
+              class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              <span>Copy Link</span>
+            </button>
+            <button id="downloadQrBtn" type="button"
+              class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Save QR PNG</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Event Settings & Stats Card -->
+        <div class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-900">Event Room &amp; Sharing</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Customize your event name, share link, and export options.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="quickAddPhotoBtn" type="button"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition">
+                <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                <span>Add Photos</span>
+              </button>
+              <button id="downloadAllZipBtn" type="button"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+                <i data-lucide="archive" class="w-4 h-4"></i>
+                <span>Download All (.zip)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Editable Event Config -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="eventTitleInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Event Title</label>
+              <input id="eventTitleInput" type="text" value="Summer Gathering 2026" maxlength="60"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
+            </div>
+            <div>
+              <label for="roomCodeInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Room Code</label>
+              <div class="flex gap-2">
+                <input id="roomCodeInput" type="text" value="PARTY-2026" maxlength="20"
+                  class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
+                <button id="regenRoomBtn" type="button" title="New random code"
+                  class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition shrink-0">
+                  <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+            <div class="sm:col-span-2">
+              <label for="shareUrlInput" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                QR Destination URL <span class="font-normal text-slate-400">(auto-filled or paste your hosted website URL)</span>
+              </label>
+              <div class="flex gap-2">
+                <input id="shareUrlInput" type="url"
+                  class="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
+                <button id="resetUrlBtn" type="button"
+                  class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 transition shrink-0">
+                  Reset
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Stats Row -->
+          <div class="grid grid-cols-3 gap-3 pt-2">
+            <div class="rounded-xl bg-slate-50 border border-slate-100 p-3">
+              <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Photos</p>
+              <p id="statPhotoCount" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">0</p>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-100 p-3">
+              <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Contributors</p>
+              <p id="statContributorCount" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">0</p>
+            </div>
+            <div class="rounded-xl bg-slate-50 border border-slate-100 p-3">
+              <p class="text-[11px] font-medium text-slate-500 uppercase tracking-wider">Total Likes</p>
+              <p id="statLikeCount" class="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">0</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gallery Filter & Controls Bar -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-sm">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider mr-1">Filter:</span>
+          <div id="contributorFilters" class="flex items-center gap-1.5 flex-wrap"></div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <select id="sortOrderSelect" aria-label="Sort photos"
+            class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="newest">Newest First</option>
+            <option value="oldest">Oldest First</option>
+            <option value="likes">Most Liked</option>
+          </select>
+          <button id="clearAllBtn" type="button"
+            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Clear Wall</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Photo Grid -->
+      <div id="photoGrid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-5"></div>
+
+      <!-- Empty State -->
+      <div id="emptyGalleryState" class="hidden bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-3">
+          <i data-lucide="images" class="w-6 h-6"></i>
+        </div>
+        <h3 class="text-base font-bold text-slate-900">No photos yet</h3>
+        <p class="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+          Switch to the Guest Upload tab or scan the QR code to send the first photo to this wall.
+        </p>
+        <button id="emptyUploadCta" type="button"
+          class="mt-4 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">
+          <i data-lucide="upload" class="w-4 h-4"></i>
+          <span>Upload Photos</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- GUEST UPLOAD VIEW -->
+    <section id="guestView" class="hidden max-w-xl mx-auto space-y-5">
+      <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div class="text-center">
+          <span id="guestRoomBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 font-mono">
+            ROOM: PARTY-2026
+          </span>
+          <h2 id="guestEventTitle" class="mt-2.5 text-2xl font-extrabold text-slate-900">Summer Gathering 2026</h2>
+          <p class="text-sm text-slate-500 mt-1">Select or snap photos below to share them on the live wall.</p>
+        </div>
+
+        <form id="guestUploadForm" class="space-y-4">
+          <div>
+            <label for="guestNameInput" class="block text-xs font-semibold text-slate-700 mb-1.5">Your Name</label>
+            <input id="guestNameInput" type="text" placeholder="e.g., Alex" maxlength="40" required
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
+          </div>
+
+          <div>
+            <label for="guestCaptionInput" class="block text-xs font-semibold text-slate-700 mb-1.5">
+              Caption <span class="font-normal text-slate-400">(optional)</span>
+            </label>
+            <input id="guestCaptionInput" type="text" placeholder="Say something about these photos..." maxlength="140"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500" />
+          </div>
+
+          <!-- Dropzone -->
+          <div id="dropZone"
+            class="relative border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center hover:border-indigo-400 transition cursor-pointer bg-slate-50/70">
+            <input id="fileInput" type="file" accept="image/*" multiple class="hidden" />
+            <div class="w-12 h-12 rounded-2xl bg-indigo-100 text-indigo-600 flex items-center justify-center mx-auto mb-3">
+              <i data-lucide="image-plus" class="w-6 h-6"></i>
+            </div>
+            <p class="text-sm font-semibold text-slate-800">Tap to choose photos or drag &amp; drop</p>
+            <p class="text-xs text-slate-500 mt-1">Supports JPG, PNG, WebP, GIF (multiple files allowed)</p>
+          </div>
+
+          <!-- Staged Previews -->
+          <div id="stagedContainer" class="hidden space-y-2">
+            <div class="flex items-center justify-between">
+              <span id="stagedCountLabel" class="text-xs font-semibold text-slate-600">0 photos ready</span>
+              <button id="clearStagedBtn" type="button" class="text-xs font-semibold text-rose-600 hover:underline">
+                Remove all
+              </button>
+            </div>
+            <div id="stagedGrid" class="grid grid-cols-3 gap-2.5"></div>
+          </div>
+
+          <button id="submitPhotosBtn" type="submit" disabled
+            class="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold text-sm transition flex items-center justify-center gap-2 shadow-sm">
+            <i data-lucide="send" class="w-4 h-4"></i>
+            <span>Send Photos to Wall</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- Recent Uploads Mini-Strip for Guest Confirmation -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex items-center justify-between gap-3">
+        <div>
+          <p class="text-sm font-semibold text-slate-900">Want to see everyone's photos?</p>
+          <p class="text-xs text-slate-500">Jump back to the shared photo wall anytime.</p>
+        </div>
+        <button id="guestBackToWallBtn" type="button"
+          class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition shrink-0">
+          View Wall
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- QR Fullscreen Modal -->
+  <div id="qrModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 text-center shadow-2xl relative animate-fade-in">
+      <button id="closeQrModalBtn" type="button" aria-label="Close QR modal"
+        class="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+      <span id="modalRoomBadge" class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 font-mono">
+        ROOM: PARTY-2026
+      </span>
+      <h3 id="modalEventTitle" class="mt-3 text-xl font-extrabold text-slate-900">Summer Gathering 2026</h3>
+      <p class="text-sm text-slate-500 mt-1">Point your phone camera at the code to upload photos</p>
+      <div class="my-6 flex justify-center">
+        <div id="modalQrBox" class="qr-container p-4 bg-white border border-slate-200 rounded-2xl shadow-sm"></div>
+      </div>
+      <p id="modalUrlText" class="text-xs text-slate-500 font-mono break-all mb-5"></p>
+      <div class="flex gap-2.5">
+        <button id="modalCopyBtn" type="button"
+          class="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 text-sm font-semibold text-slate-700 transition">
+          Copy Link
+        </button>
+        <button id="modalDownloadQrBtn" type="button"
+          class="flex-1 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">
+          Download QR
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightboxModal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-4xl w-full bg-slate-900 rounded-2xl overflow-hidden shadow-2xl border border-slate-800 animate-fade-in">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800 text-white">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div id="lbAvatar" class="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold shrink-0">A</div>
+          <div class="min-w-0">
+            <p id="lbAuthor" class="text-sm font-semibold truncate">Author</p>
+            <p id="lbTime" class="text-[11px] text-slate-400">Just now</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="lbDownloadBtn" type="button" title="Download photo"
+            class="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="download" class="w-4 h-4"></i>
+          </button>
+          <button id="lbDeleteBtn" type="button" title="Delete photo"
+            class="p-2 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-slate-800 transition">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+          </button>
+          <button id="lbCloseBtn" type="button" title="Close"
+            class="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+      <div class="relative bg-black flex items-center justify-center max-h-[70vh] min-h-[280px]">
+        <img id="lbImage" src="" alt="Full preview" class="max-h-[70vh] max-w-full object-contain" />
+        <button id="lbPrevBtn" type="button" aria-label="Previous photo"
+          class="absolute left-3 p-2.5 rounded-full bg-black/60 hover:bg-black/80 text-white transition">
+          <i data-lucide="chevron-left" class="w-5 h-5"></i>
+        </button>
+        <button id="lbNextBtn" type="button" aria-label="Next photo"
+          class="absolute right-3 p-2.5 rounded-full bg-black/60 hover:bg-black/80 text-white transition">
+          <i data-lucide="chevron-right" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="px-4 py-3 flex items-center justify-between gap-3 text-slate-200 border-t border-slate-800">
+        <p id="lbCaption" class="text-sm text-slate-300 truncate"></p>
+        <button id="lbLikeBtn" type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold transition shrink-0">
+          <i data-lucide="heart" class="w-4 h-4 text-rose-400"></i>
+          <span id="lbLikeCount">0</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Clear Modal -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl animate-fade-in">
+      <h3 class="text-base font-bold text-slate-900">Clear all photos?</h3>
+      <p class="text-sm text-slate-500 mt-1.5">This removes all uploaded photos from this browser's wall.</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="cancelClearBtn" type="button"
+          class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition">
+          Cancel
+        </button>
+        <button id="confirmClearBtn" type="button"
+          class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition">
+          Clear Wall
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-xl shadow-lg flex items-center gap-2">
+    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+    <span id="toastMsg">Done</span>
+  </div>
+
+  <script>
+    (function () {
+      const STORAGE_KEY = 'snapdrop_wall_v1';
+      const CHANNEL_NAME = 'snapdrop_sync_channel';
+
+      function makeSampleSvg(bg1, bg2, emoji, label) {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+          <defs>
+            <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="${bg1}"/>
+              <stop offset="100%" stop-color="${bg2}"/>
+            </linearGradient>
+          </defs>
+          <rect width="800" height="600" fill="url(#g)"/>
+          <circle cx="650" cy="120" r="90" fill="rgba(255,255,255,0.14)"/>
+          <circle cx="140" cy="480" r="130" fill="rgba(255,255,255,0.1)"/>
+          <text x="400" y="290" font-size="110" text-anchor="middle" dominant-baseline="middle">${emoji}</text>
+          <text x="400" y="420" font-family="Inter, sans-serif" font-size="30" font-weight="700" fill="rgba(255,255,255,0.92)" text-anchor="middle">${label}</text>
+        </svg>`;
+        return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+      }
+
+      const DEFAULT_PHOTOS = [
+        {
+          id: 'sample-1',
+          author: 'Maya',
+          caption: 'Welcome drinks on the terrace!',
+          dataUrl: makeSampleSvg('#4f46e5', '#ec4899', '🥂', 'Welcome Toast'),
+          likes: 5,
+          createdAt: Date.now() - 1000 * 60 * 42,
+          isSample: true
+        },
+        {
+          id: 'sample-2',
+          author: 'Liam',
+          caption: 'Golden hour view from the rooftop',
+          dataUrl: makeSampleSvg('#f97316', '#eab308', '🌅', 'Sunset Rooftop'),
+          likes: 8,
+          createdAt: Date.now() - 1000 * 60 * 25,
+          isSample: true
+        },
+        {
+          id: 'sample-3',
+          author: 'Chloe',
+          caption: 'Squad photo before dinner',
+          dataUrl: makeSampleSvg('#0ea5e9', '#10b981', '📸', 'Group Snapshot'),
+          likes: 12,
+          createdAt: Date.now() - 1000 * 60 * 10,
+          isSample: true
+        }
+      ];
+
+      function computeDefaultGuestUrl(room) {
+        try {
+          const loc = window.location;
+          if (
+            loc &&
+            loc.protocol &&
+            loc.protocol.startsWith('http') &&
+            loc.hostname &&
+            loc.hostname !== 'unused.url' &&
+            loc.hostname !== 'localhost' &&
+            loc.hostname !== '127.0.0.1'
+          ) {
+            const base = loc.href.split('#')[0].split('?')[0];
+            return `${base}?room=${encodeURIComponent(room)}#guest`;
+          }
+        } catch (e) {}
+        return `https://your-hosted-site.com/?room=${encodeURIComponent(room)}#guest`;
+      }
+
+      const state = {
+        view: 'host',
+        eventTitle: 'Summer Gathering 2026',
+        roomCode: 'PARTY-2026',
+        customUrl: '',
+        filterAuthor: 'ALL',
+        sortOrder: 'newest',
+        photos: [],
+        stagedFiles: [],
+        lightboxId: null
+      };
+
+
+      let syncTimer = null;
+
+      async function fetchFromServer() {
+        try {
+          const [cfgRes, photosRes] = await Promise.all([
+            fetch(`/api/config?room=${encodeURIComponent(state.roomCode)}`),
+            fetch(`/api/photos?room=${encodeURIComponent(state.roomCode)}`)
+          ]);
+          if (cfgRes.ok) {
+            const cfg = await cfgRes.json();
+            if (cfg.eventTitle) state.eventTitle = cfg.eventTitle;
+          }
+          if (photosRes.ok) {
+            const data = await photosRes.json();
+            state.photos = (data.photos || []).map(p => ({
+              ...p,
+              dataUrl: p.url || p.dataUrl
+            }));
+          }
+          renderHeaderAndTitles();
+          renderStatsAndFilters();
+          renderGallery();
+        } catch (err) {
+          console.error('Server sync error:', err);
+        }
+      }
+
+      function startPolling() {
+        if (syncTimer) clearInterval(syncTimer);
+        syncTimer = setInterval(fetchFromServer, 3000);
+      }
+
+      // Load from localStorage safely
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              if (parsed.eventTitle) state.eventTitle = parsed.eventTitle;
+              if (parsed.roomCode) state.roomCode = parsed.roomCode;
+              if (typeof parsed.customUrl === 'string') state.customUrl = parsed.customUrl;
+              if (Array.isArray(parsed.photos)) {
+                state.photos = parsed.photos;
+                return;
+              }
+            }
+          }
+        } catch (e) {}
+        state.photos = DEFAULT_PHOTOS.slice();
+      }
+
+      function saveState(broadcast = true) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            eventTitle: state.eventTitle,
+            roomCode: state.roomCode,
+            customUrl: state.customUrl,
+            photos: state.photos
+          }));
+        } catch (e) {}
+        if (broadcast && bc) {
+          try {
+            bc.postMessage({ type: 'SYNC_STATE', payload: {
+              eventTitle: state.eventTitle,
+              roomCode: state.roomCode,
+              photos: state.photos
+            }});
+          } catch (e) {}
+        }
+      }
+
+      let bc = null;
+      try {
+        if ('BroadcastChannel' in window) {
+          bc = new BroadcastChannel(CHANNEL_NAME);
+          bc.onmessage = (ev) => {
+            if (ev && ev.data && ev.data.type === 'SYNC_STATE') {
+              const p = ev.data.payload;
+              state.eventTitle = p.eventTitle || state.eventTitle;
+              state.roomCode = p.roomCode || state.roomCode;
+              state.photos = Array.isArray(p.photos) ? p.photos : state.photos;
+              renderAll();
+            }
+          };
+        }
+      } catch (e) {}
+
+      // DOM elements
+      const el = {
+        headerEventTitle: document.getElementById('headerEventTitle'),
+        tabHostBtn: document.getElementById('tabHostBtn'),
+        tabGuestBtn: document.getElementById('tabGuestBtn'),
+        hostView: document.getElementById('hostView'),
+        guestView: document.getElementById('guestView'),
+        openQrModalBtn: document.getElementById('openQrModalBtn'),
+        expandQrBtn: document.getElementById('expandQrBtn'),
+        hostQrBox: document.getElementById('hostQrBox'),
+        qrUrlCaption: document.getElementById('qrUrlCaption'),
+        copyLinkBtn: document.getElementById('copyLinkBtn'),
+        downloadQrBtn: document.getElementById('downloadQrBtn'),
+        eventTitleInput: document.getElementById('eventTitleInput'),
+        roomCodeInput: document.getElementById('roomCodeInput'),
+        regenRoomBtn: document.getElementById('regenRoomBtn'),
+        shareUrlInput: document.getElementById('shareUrlInput'),
+        resetUrlBtn: document.getElementById('resetUrlBtn'),
+        quickAddPhotoBtn: document.getElementById('quickAddPhotoBtn'),
+        downloadAllZipBtn: document.getElementById('downloadAllZipBtn'),
+        statPhotoCount: document.getElementById('statPhotoCount'),
+        statContributorCount: document.getElementById('statContributorCount'),
+        statLikeCount: document.getElementById('statLikeCount'),
+        contributorFilters: document.getElementById('contributorFilters'),
+        sortOrderSelect: document.getElementById('sortOrderSelect'),
+        clearAllBtn: document.getElementById('clearAllBtn'),
+        photoGrid: document.getElementById('photoGrid'),
+        emptyGalleryState: document.getElementById('emptyGalleryState'),
+        emptyUploadCta: document.getElementById('emptyUploadCta'),
+        guestRoomBadge: document.getElementById('guestRoomBadge'),
+        guestEventTitle: document.getElementById('guestEventTitle'),
+        guestUploadForm: document.getElementById('guestUploadForm'),
+        guestNameInput: document.getElementById('guestNameInput'),
+        guestCaptionInput: document.getElementById('guestCaptionInput'),
+        dropZone: document.getElementById('dropZone'),
+        fileInput: document.getElementById('fileInput'),
+        stagedContainer: document.getElementById('stagedContainer'),
+        stagedCountLabel: document.getElementById('stagedCountLabel'),
+        stagedGrid: document.getElementById('stagedGrid'),
+        clearStagedBtn: document.getElementById('clearStagedBtn'),
+        submitPhotosBtn: document.getElementById('submitPhotosBtn'),
+        guestBackToWallBtn: document.getElementById('guestBackToWallBtn'),
+        qrModal: document.getElementById('qrModal'),
+        closeQrModalBtn: document.getElementById('closeQrModalBtn'),
+        modalRoomBadge: document.getElementById('modalRoomBadge'),
+        modalEventTitle: document.getElementById('modalEventTitle'),
+        modalQrBox: document.getElementById('modalQrBox'),
+        modalUrlText: document.getElementById('modalUrlText'),
+        modalCopyBtn: document.getElementById('modalCopyBtn'),
+        modalDownloadQrBtn: document.getElementById('modalDownloadQrBtn'),
+        lightboxModal: document.getElementById('lightboxModal'),
+        lbAvatar: document.getElementById('lbAvatar'),
+        lbAuthor: document.getElementById('lbAuthor'),
+        lbTime: document.getElementById('lbTime'),
+        lbImage: document.getElementById('lbImage'),
+        lbCaption: document.getElementById('lbCaption'),
+        lbLikeBtn: document.getElementById('lbLikeBtn'),
+        lbLikeCount: document.getElementById('lbLikeCount'),
+        lbDownloadBtn: document.getElementById('lbDownloadBtn'),
+        lbDeleteBtn: document.getElementById('lbDeleteBtn'),
+        lbCloseBtn: document.getElementById('lbCloseBtn'),
+        lbPrevBtn: document.getElementById('lbPrevBtn'),
+        lbNextBtn: document.getElementById('lbNextBtn'),
+        confirmModal: document.getElementById('confirmModal'),
+        cancelClearBtn: document.getElementById('cancelClearBtn'),
+        confirmClearBtn: document.getElementById('confirmClearBtn'),
+        toast: document.getElementById('toast'),
+        toastMsg: document.getElementById('toastMsg')
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        el.toastMsg.textContent = msg;
+        el.toast.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.toast.classList.add('hidden');
+        }, 2800);
+      }
+
+      function getActiveShareUrl() {
+        const trimmed = (state.customUrl || '').trim();
+        return trimmed || computeDefaultGuestUrl(state.roomCode);
+      }
+
+      // Self-contained ISO/IEC 18004 QR Code encoder (Byte mode, EC Level M, Versions 1-10)
+      const SimpleQR = (function () {
+        const EXP = new Uint8Array(512);
+        const LOG = new Uint8Array(256);
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+          EXP[i] = x;
+          LOG[x] = i;
+          x <<= 1;
+          if (x & 0x100) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+
+        function gfMul(a, b) {
+          return a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]];
+        }
+
+        function rsGenPoly(deg) {
+          let poly = [1];
+          for (let i = 0; i < deg; i++) {
+            const next = new Array(poly.length + 1).fill(0);
+            const root = EXP[i];
+            for (let j = 0; j < poly.length; j++) {
+              next[j] ^= poly[j];
+              next[j + 1] ^= gfMul(poly[j], root);
+            }
+            poly = next;
+          }
+          return poly;
+        }
+
+        function rsEncode(data, ecLen) {
+          const gen = rsGenPoly(ecLen);
+          const res = new Uint8Array(data.length + ecLen);
+          res.set(data);
+          for (let i = 0; i < data.length; i++) {
+            const coef = res[i];
+            if (coef !== 0) {
+              for (let j = 0; j < gen.length; j++) {
+                res[i + j] ^= gfMul(gen[j], coef);
+              }
+            }
+          }
+          return res.slice(data.length);
+        }
+
+        // Version specs for EC Level M: [totalDataBytes, ecPerBlock, [blockDataCounts...], alignCoords, verBits]
+        const SPECS = [
+          null,
+          [16, 10, [16], [], 0],
+          [28, 16, [28], [6, 18], 0],
+          [44, 26, [44], [6, 22], 0],
+          [64, 18, [32, 32], [6, 26], 0],
+          [86, 24, [43, 43], [6, 30], 0],
+          [108, 16, [27, 27, 27, 27], [6, 34], 0],
+          [124, 18, [31, 31, 31, 31], [6, 22, 38], 0x07c94],
+          [154, 22, [38, 38, 39, 39], [6, 24, 42], 0x085bc],
+          [182, 22, [36, 36, 36, 37, 37], [6, 26, 46], 0x09a99],
+          [216, 26, [43, 43, 43, 43, 44], [6, 28, 50], 0x0a4d3]
+        ];
+
+        function formatBits(mask) {
+          // EC Level M = 00
+          const data = mask & 7;
+          let rem = data << 10;
+          const gen = 0x537;
+          for (let i = 14; i >= 10; i--) {
+            if ((rem >> i) & 1) rem ^= gen << (i - 10);
+          }
+          return ((data << 10) | rem) ^ 0x5412;
+        }
+
+        function encode(text) {
+          const bytes = new TextEncoder().encode(text);
+          let ver = 1;
+          for (; ver <= 10; ver++) {
+            const cap = SPECS[ver][0];
+            const hdrBits = ver < 10 ? 12 : 20;
+            const neededBytes = Math.ceil((hdrBits + bytes.length * 8) / 8);
+            if (neededBytes <= cap) break;
+          }
+          if (ver > 10) ver = 10;
+
+          const [totalData, ecLen, blockCounts, align, verBits] = SPECS[ver];
+          const bits = [];
+          function pushBits(val, len) {
+            for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+          }
+          pushBits(0b0100, 4); // Byte mode
+          pushBits(Math.min(bytes.length, totalData - 3), ver < 10 ? 8 : 16);
+          const maxBytes = totalData - (ver < 10 ? 2 : 3);
+          for (let i = 0; i < Math.min(bytes.length, maxBytes); i++) {
+            pushBits(bytes[i], 8);
+          }
+          for (let i = 0; i < 4 && bits.length < totalData * 8; i++) bits.push(0);
+          while (bits.length % 8 !== 0) bits.push(0);
+          const pad = [0xec, 0x11];
+          let padIdx = 0;
+          while (bits.length < totalData * 8) {
+            pushBits(pad[padIdx % 2], 8);
+            padIdx++;
+          }
+
+          const dataBytes = new Uint8Array(totalData);
+          for (let i = 0; i < totalData; i++) {
+            let b = 0;
+            for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+            dataBytes[i] = b;
+          }
+
+          const dataBlocks = [];
+          const ecBlocks = [];
+          let offset = 0;
+          for (const cnt of blockCounts) {
+            const blk = dataBytes.slice(offset, offset + cnt);
+            offset += cnt;
+            dataBlocks.push(blk);
+            ecBlocks.push(rsEncode(blk, ecLen));
+          }
+
+          const stream = [];
+          const maxBlkLen = Math.max(...blockCounts);
+          for (let i = 0; i < maxBlkLen; i++) {
+            for (const blk of dataBlocks) if (i < blk.length) stream.push(blk[i]);
+          }
+          for (let i = 0; i < ecLen; i++) {
+            for (const blk of ecBlocks) stream.push(blk[i]);
+          }
+
+          const size = ver * 4 + 17;
+          const mod = Array.from({ length: size }, () => new Int8Array(size).fill(-1));
+          const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+
+          function setMod(r, c, v, fn = true) {
+            if (r >= 0 && r < size && c >= 0 && c < size) {
+              mod[r][c] = v ? 1 : 0;
+              if (fn) isFunc[r][c] = 1;
+            }
+          }
+
+          function drawFinder(r0, c0) {
+            for (let r = -1; r <= 7; r++) {
+              for (let c = -1; c <= 7; c++) {
+                const rr = r0 + r, cc = c0 + c;
+                if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+                const on = (r >= 0 && r <= 6 && c >= 0 && c <= 6) &&
+                  (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+                setMod(rr, cc, on, true);
+              }
+            }
+          }
+
+          drawFinder(0, 0);
+          drawFinder(0, size - 7);
+          drawFinder(size - 7, 0);
+
+          for (let i = 8; i < size - 8; i++) {
+            setMod(6, i, i % 2 === 0, true);
+            setMod(i, 6, i % 2 === 0, true);
+          }
+
+          for (const r0 of align) {
+            for (const c0 of align) {
+              if (isFunc[r0][c0]) continue;
+              for (let r = -2; r <= 2; r++) {
+                for (let c = -2; c <= 2; c++) {
+                  const on = Math.abs(r) === 2 || Math.abs(c) === 2 || (r === 0 && c === 0);
+                  setMod(r0 + r, c0 + c, on, true);
+                }
+              }
+            }
+          }
+
+          setMod(size - 8, 8, 1, true);
+
+          // Reserve format info
+          for (let i = 0; i < 9; i++) {
+            if (!isFunc[8][i]) isFunc[8][i] = 1;
+            if (!isFunc[i][8]) isFunc[i][8] = 1;
+          }
+          for (let i = 0; i < 8; i++) {
+            isFunc[8][size - 1 - i] = 1;
+            isFunc[size - 1 - i][8] = 1;
+          }
+
+          // Version info if >= 7
+          if (ver >= 7 && verBits) {
+            for (let i = 0; i < 18; i++) {
+              const bit = (verBits >> i) & 1;
+              const r = Math.floor(i / 3);
+              const c = size - 11 + (i % 3);
+              setMod(r, c, bit, true);
+              setMod(c, r, bit, true);
+            }
+          }
+
+          // Place data bits
+          const allBits = [];
+          for (const b of stream) {
+            for (let i = 7; i >= 0; i--) allBits.push((b >> i) & 1);
+          }
+
+          let bitIdx = 0;
+          let up = true;
+          for (let right = size - 1; right >= 1; right -= 2) {
+            if (right === 6) right = 5;
+            for (let vert = 0; vert < size; vert++) {
+              const r = up ? size - 1 - vert : vert;
+              for (let j = 0; j < 2; j++) {
+                const c = right - j;
+                if (!isFunc[r][c]) {
+                  const bit = bitIdx < allBits.length ? allBits[bitIdx++] : 0;
+                  mod[r][c] = bit;
+                }
+              }
+            }
+            up = !up;
+          }
+
+          // Apply mask 0: (r + c) % 2 === 0
+          const mask = 0;
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              if (!isFunc[r][c] && ((r + c) % 2 === 0)) {
+                mod[r][c] ^= 1;
+              }
+            }
+          }
+
+          // Write format bits
+          const fmt = formatBits(mask);
+          for (let i = 0; i < 15; i++) {
+            const bit = (fmt >> i) & 1;
+            if (i < 6) mod[i][8] = bit;
+            else if (i < 8) mod[i + 1][8] = bit;
+            else mod[size - 15 + i][8] = bit;
+
+            if (i < 8) mod[8][size - 1 - i] = bit;
+            else if (i < 9) mod[8][15 - i] = bit;
+            else mod[8][14 - i] = bit;
+          }
+
+          return { size, mod };
+        }
+
+        return { encode };
+      })();
+
+      function renderQrInto(container, text, size) {
+        container.innerHTML = '';
+        const { size: count, mod } = SimpleQR.encode(text);
+        const quiet = 2;
+        const totalModules = count + quiet * 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+        const cellSize = size / totalModules;
+        ctx.fillStyle = '#0f172a';
+        for (let r = 0; r < count; r++) {
+          for (let c = 0; c < count; c++) {
+            if (mod[r][c] === 1) {
+              const x = Math.floor((c + quiet) * cellSize);
+              const y = Math.floor((r + quiet) * cellSize);
+              const w = Math.ceil((c + quiet + 1) * cellSize) - x;
+              const h = Math.ceil((r + quiet + 1) * cellSize) - y;
+              ctx.fillRect(x, y, w, h);
+            }
+          }
+        }
+        container.appendChild(canvas);
+      }
+
+      function renderQrCodes() {
+        const url = getActiveShareUrl();
+        el.shareUrlInput.value = url;
+        el.qrUrlCaption.textContent = url;
+        el.modalUrlText.textContent = url;
+        renderQrInto(el.hostQrBox, url, 168);
+        renderQrInto(el.modalQrBox, url, 240);
+      }
+
+      function formatTimeAgo(ts) {
+        const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+        if (diff < 60) return 'Just now';
+        const mins = Math.floor(diff / 60);
+        if (mins < 60) return `${mins}m ago`;
+        const hrs = Math.floor(mins / 60);
+        if (hrs < 24) return `${hrs}h ago`;
+        return new Date(ts).toLocaleDateString();
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function getFilteredSortedPhotos() {
+        let list = state.photos.slice();
+        if (state.filterAuthor !== 'ALL') {
+          list = list.filter(p => p.author === state.filterAuthor);
+        }
+        if (state.sortOrder === 'newest') {
+          list.sort((a, b) => b.createdAt - a.createdAt);
+        } else if (state.sortOrder === 'oldest') {
+          list.sort((a, b) => a.createdAt - b.createdAt);
+        } else if (state.sortOrder === 'likes') {
+          list.sort((a, b) => (b.likes || 0) - (a.likes || 0));
+        }
+        return list;
+      }
+
+      function renderStatsAndFilters() {
+        const totalPhotos = state.photos.length;
+        const authors = Array.from(new Set(state.photos.map(p => p.author)));
+        const totalLikes = state.photos.reduce((sum, p) => sum + (p.likes || 0), 0);
+
+        el.statPhotoCount.textContent = String(totalPhotos);
+        el.statContributorCount.textContent = String(authors.length);
+        el.statLikeCount.textContent = String(totalLikes);
+
+        if (state.filterAuthor !== 'ALL' && !authors.includes(state.filterAuthor)) {
+          state.filterAuthor = 'ALL';
+        }
+
+        const buttons = [`
+          <button type="button" data-author="ALL"
+            class="filter-pill px-3 py-1 rounded-full text-xs font-semibold transition ${state.filterAuthor === 'ALL' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+            All (${totalPhotos})
+          </button>
+        `];
+
+        authors.forEach(author => {
+          const count = state.photos.filter(p => p.author === author).length;
+          const active = state.filterAuthor === author;
+          buttons.push(`
+            <button type="button" data-author="${escapeHtml(author)}"
+              class="filter-pill px-3 py-1 rounded-full text-xs font-semibold transition ${active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}">
+              ${escapeHtml(author)} (${count})
+            </button>
+          `);
+        });
+
+        el.contributorFilters.innerHTML = buttons.join('');
+      }
+
+      function renderGallery() {
+        const list = getFilteredSortedPhotos();
+        if (list.length === 0) {
+          el.photoGrid.innerHTML = '';
+          el.emptyGalleryState.classList.remove('hidden');
+          return;
+        }
+        el.emptyGalleryState.classList.add('hidden');
+
+        el.photoGrid.innerHTML = list.map(photo => {
+          const initial = (photo.author || '?').trim().charAt(0).toUpperCase();
+          return `
+            <article class="group bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition flex flex-col animate-fade-in">
+              <div class="relative aspect-[4/3] bg-slate-100 overflow-hidden cursor-pointer photo-open-trigger" data-id="${escapeHtml(photo.id)}">
+                <img src="${photo.dataUrl}" alt="${escapeHtml(photo.caption || 'Shared photo')}" class="w-full h-full object-cover group-hover:scale-[1.02] transition duration-300" />
+                ${photo.isSample ? '<span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-semibold backdrop-blur-sm">Sample</span>' : ''}
+              </div>
+              <div class="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center justify-center shrink-0">${escapeHtml(initial)}</span>
+                      <span class="text-xs font-bold text-slate-800 truncate">${escapeHtml(photo.author)}</span>
+                    </div>
+                    <span class="text-[11px] text-slate-400 shrink-0">${formatTimeAgo(photo.createdAt)}</span>
+                  </div>
+                  ${photo.caption ? `<p class="mt-2 text-xs text-slate-600 line-clamp-2">${escapeHtml(photo.caption)}</p>` : ''}
+                </div>
+                <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button type="button" data-action="like" data-id="${escapeHtml(photo.id)}"
+                    class="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-rose-600 transition">
+                    <i data-lucide="heart" class="w-3.5 h-3.5 ${photo.likes > 0 ? 'text-rose-500 fill-rose-500' : ''}"></i>
+                    <span>${photo.likes || 0}</span>
+                  </button>
+                  <div class="flex items-center gap-1">
+                    <button type="button" data-action="download" data-id="${escapeHtml(photo.id)}" title="Download"
+                      class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+                      <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    </button>
+                    <button type="button" data-action="delete" data-id="${escapeHtml(photo.id)}" title="Remove"
+                      class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join('');
+
+        if (typeof lucide !== 'undefined') {
+          lucide.createIcons();
+        }
+      }
+
+      function renderHeaderAndTitles() {
+        el.headerEventTitle.textContent = state.eventTitle;
+        el.eventTitleInput.value = state.eventTitle;
+        el.roomCodeInput.value = state.roomCode;
+        el.guestEventTitle.textContent = state.eventTitle;
+        el.guestRoomBadge.textContent = `ROOM: ${state.roomCode}`;
+        el.modalEventTitle.textContent = state.eventTitle;
+        el.modalRoomBadge.textContent = `ROOM: ${state.roomCode}`;
+      }
+
+      function switchView(view) {
+        state.view = view;
+        if (view === 'host') {
+          el.hostView.classList.remove('hidden');
+          el.guestView.classList.add('hidden');
+          el.tabHostBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 bg-white text-indigo-600 shadow-sm';
+          el.tabGuestBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+          el.tabHostBtn.setAttribute('aria-selected', 'true');
+          el.tabGuestBtn.setAttribute('aria-selected', 'false');
+        } else {
+          el.hostView.classList.add('hidden');
+          el.guestView.classList.remove('hidden');
+          el.tabGuestBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 bg-white text-indigo-600 shadow-sm';
+          el.tabHostBtn.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+          el.tabGuestBtn.setAttribute('aria-selected', 'true');
+          el.tabHostBtn.setAttribute('aria-selected', 'false');
+        }
+      }
+
+      function renderAll() {
+        renderHeaderAndTitles();
+        renderQrCodes();
+        renderStatsAndFilters();
+        renderGallery();
+        if (typeof lucide !== 'undefined') {
+          lucide.createIcons();
+        }
+      }
+
+      // Copy URL helper
+      function copyShareUrl() {
+        const url = getActiveShareUrl();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(() => {
+            showToast('Guest upload link copied!');
+          }).catch(() => fallbackCopy(url));
+        } else {
+          fallbackCopy(url);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Guest upload link copied!');
+        } catch (e) {
+          showToast('Unable to copy automatically');
+        }
+        document.body.removeChild(ta);
+      }
+
+      // Download QR PNG
+      function downloadQrPng(container) {
+        const canvas = container.querySelector('canvas');
+        const img = container.querySelector('img');
+        let src = '';
+        if (canvas) {
+          src = canvas.toDataURL('image/png');
+        } else if (img && img.src) {
+          src = img.src;
+        }
+        if (!src) {
+          showToast('QR code not ready yet');
+          return;
+        }
+        const a = document.createElement('a');
+        a.href = src;
+        a.download = `${state.roomCode.toLowerCase()}-qr.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast('QR code downloaded!');
+      }
+
+      function downloadSinglePhoto(photo) {
+        const a = document.createElement('a');
+        a.href = photo.dataUrl;
+        const ext = photo.dataUrl.includes('image/svg+xml') ? 'svg' : 'jpg';
+        a.download = `${photo.author.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${photo.id}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+
+      // Image compression for guest uploads
+      function readAndCompressFile(file) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            const img = new Image();
+            img.onload = () => {
+              const maxDim = 1400;
+              let w = img.width;
+              let h = img.height;
+              if (w > maxDim || h > maxDim) {
+                if (w > h) {
+                  h = Math.round((h * maxDim) / w);
+                  w = maxDim;
+                } else {
+                  w = Math.round((w * maxDim) / h);
+                  h = maxDim;
+                }
+              }
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, w, h);
+              resolve({
+                name: file.name,
+                file: file,
+                dataUrl: canvas.toDataURL('image/jpeg', 0.85)
+              });
+            };
+            img.onerror = () => resolve({ name: file.name, file: file, dataUrl: e.target.result });
+            img.src = e.target.result;
+          };
+          reader.readAsDataURL(file);
+        });
+      }
+
+      function renderStagedFiles() {
+        if (state.stagedFiles.length === 0) {
+          el.stagedContainer.classList.add('hidden');
+          el.submitPhotosBtn.disabled = true;
+          el.stagedGrid.innerHTML = '';
+          return;
+        }
+        el.stagedContainer.classList.remove('hidden');
+        el.submitPhotosBtn.disabled = false;
+        el.stagedCountLabel.textContent = `${state.stagedFiles.length} photo${state.stagedFiles.length > 1 ? 's' : ''} ready`;
+        el.stagedGrid.innerHTML = state.stagedFiles.map((f, idx) => `
+          <div class="relative aspect-square rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+            <img src="${f.dataUrl}" alt="${escapeHtml(f.name)}" class="w-full h-full object-cover" />
+            <button type="button" data-remove-staged="${idx}" aria-label="Remove staged photo"
+              class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/70 text-white flex items-center justify-center text-xs hover:bg-rose-600 transition">
+              &times;
+            </button>
+          </div>
+        `).join('');
+      }
+
+      async function handleFilesSelected(fileList) {
+        const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
+        if (files.length === 0) {
+          showToast('Please select image files');
+          return;
+        }
+        const processed = await Promise.all(files.map(readAndCompressFile));
+        state.stagedFiles = state.stagedFiles.concat(processed);
+        renderStagedFiles();
+      }
+
+      // Lightbox logic
+      function openLightbox(id) {
+        const photo = state.photos.find(p => p.id === id);
+        if (!photo) return;
+        state.lightboxId = id;
+        el.lbAvatar.textContent = (photo.author || '?').charAt(0).toUpperCase();
+        el.lbAuthor.textContent = photo.author;
+        el.lbTime.textContent = formatTimeAgo(photo.createdAt);
+        el.lbImage.src = photo.dataUrl;
+        el.lbCaption.textContent = photo.caption || 'No caption';
+        el.lbLikeCount.textContent = String(photo.likes || 0);
+        el.lightboxModal.classList.remove('hidden');
+      }
+
+      function stepLightbox(dir) {
+        const list = getFilteredSortedPhotos();
+        if (list.length === 0) return;
+        const idx = list.findIndex(p => p.id === state.lightboxId);
+        const nextIdx = (idx + dir + list.length) % list.length;
+        openLightbox(list[nextIdx].id);
+      }
+
+      // Event Listeners
+      el.tabHostBtn.addEventListener('click', () => switchView('host'));
+      el.tabGuestBtn.addEventListener('click', () => switchView('guest'));
+      el.emptyUploadCta.addEventListener('click', () => switchView('guest'));
+      el.quickAddPhotoBtn.addEventListener('click', () => switchView('guest'));
+      el.guestBackToWallBtn.addEventListener('click', () => switchView('host'));
+
+      el.openQrModalBtn.addEventListener('click', () => el.qrModal.classList.remove('hidden'));
+      el.expandQrBtn.addEventListener('click', () => el.qrModal.classList.remove('hidden'));
+      el.closeQrModalBtn.addEventListener('click', () => el.qrModal.classList.add('hidden'));
+      el.qrModal.addEventListener('click', (e) => {
+        if (e.target === el.qrModal) el.qrModal.classList.add('hidden');
+      });
+
+      el.copyLinkBtn.addEventListener('click', copyShareUrl);
+      el.modalCopyBtn.addEventListener('click', copyShareUrl);
+      el.downloadQrBtn.addEventListener('click', () => downloadQrPng(el.hostQrBox));
+      el.modalDownloadQrBtn.addEventListener('click', () => downloadQrPng(el.modalQrBox));
+
+      el.eventTitleInput.addEventListener('input', (e) => {
+        state.eventTitle = e.target.value || 'Shared Photo Wall';
+        renderHeaderAndTitles();
+        fetch('/api/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ room: state.roomCode, eventTitle: state.eventTitle })
+        }).catch(() => {});
+      });
+
+      el.roomCodeInput.addEventListener('input', (e) => {
+        state.roomCode = (e.target.value || 'ROOM').toUpperCase().replace(/\s+/g, '-');
+        renderHeaderAndTitles();
+        renderQrCodes();
+        fetchFromServer();
+      });
+
+      el.regenRoomBtn.addEventListener('click', () => {
+        const suffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+        state.roomCode = `EVENT-${suffix}`;
+        state.customUrl = '';
+        renderHeaderAndTitles();
+        renderQrCodes();
+        saveState();
+        showToast(`New room code: ${state.roomCode}`);
+      });
+
+      el.shareUrlInput.addEventListener('input', (e) => {
+        state.customUrl = e.target.value;
+        renderQrCodes();
+        saveState(false);
+      });
+
+      el.resetUrlBtn.addEventListener('click', () => {
+        state.customUrl = '';
+        renderQrCodes();
+        saveState(false);
+        showToast('Share URL reset to default');
+      });
+
+      el.sortOrderSelect.addEventListener('change', (e) => {
+        state.sortOrder = e.target.value;
+        renderGallery();
+      });
+
+      el.contributorFilters.addEventListener('click', (e) => {
+        const btn = e.target.closest('.filter-pill');
+        if (!btn) return;
+        state.filterAuthor = btn.getAttribute('data-author') || 'ALL';
+        renderStatsAndFilters();
+        renderGallery();
+      });
+
+      el.photoGrid.addEventListener('click', (e) => {
+        const trigger = e.target.closest('.photo-open-trigger');
+        if (trigger) {
+          openLightbox(trigger.getAttribute('data-id'));
+          return;
+        }
+        const actionBtn = e.target.closest('button[data-action]');
+        if (!actionBtn) return;
+        const action = actionBtn.getAttribute('data-action');
+        const id = actionBtn.getAttribute('data-id');
+        const photo = state.photos.find(p => p.id === id);
+        if (!photo) return;
+
+        if (action === 'like') {
+          photo.likes = (photo.likes || 0) + 1;
+          renderStatsAndFilters();
+          renderGallery();
+          fetch(`/api/photos/${encodeURIComponent(id)}/like`, { method: 'POST' }).catch(() => {});
+        } else if (action === 'download') {
+          downloadSinglePhoto(photo);
+        } else if (action === 'delete') {
+          state.photos = state.photos.filter(p => p.id !== id);
+          renderStatsAndFilters();
+          renderGallery();
+          fetch(`/api/photos/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+          showToast('Photo removed');
+        }
+      });
+
+      // Clear wall modal
+      el.clearAllBtn.addEventListener('click', () => el.confirmModal.classList.remove('hidden'));
+      el.cancelClearBtn.addEventListener('click', () => el.confirmModal.classList.add('hidden'));
+      el.confirmClearBtn.addEventListener('click', () => {
+        state.photos = [];
+        state.filterAuthor = 'ALL';
+        renderStatsAndFilters();
+        renderGallery();
+        el.confirmModal.classList.add('hidden');
+        fetch(`/api/photos?room=${encodeURIComponent(state.roomCode)}`, { method: 'DELETE' }).catch(() => {});
+        showToast('Photo wall cleared');
+      });
+
+      // ZIP Export
+      el.downloadAllZipBtn.addEventListener('click', async () => {
+        if (state.photos.length === 0) {
+          showToast('No photos to download');
+          return;
+        }
+        if (typeof JSZip === 'undefined') {
+          showToast('ZIP library is still loading');
+          return;
+        }
+        const zip = new JSZip();
+        for (let i = 0; i < state.photos.length; i++) {
+          const p = state.photos[i];
+          const safeAuthor = (p.author || 'guest').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+          if (p.dataUrl.startsWith('data:')) {
+            const parts = p.dataUrl.split(',');
+            if (parts.length === 2) {
+              const isSvg = p.dataUrl.includes('image/svg+xml');
+              if (isSvg) {
+                zip.file(`${i + 1}-${safeAuthor}.svg`, decodeURIComponent(parts[1]));
+              } else {
+                zip.file(`${i + 1}-${safeAuthor}.jpg`, parts[1], { base64: true });
+              }
+            }
+          } else {
+            try {
+              const resp = await fetch(p.dataUrl);
+              const imgBlob = await resp.blob();
+              zip.file(`${i + 1}-${safeAuthor}.jpg`, imgBlob);
+            } catch (err) {}
+          }
+        }
+        const blob = await zip.generateAsync({ type: 'blob' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${state.roomCode.toLowerCase()}-photos.zip`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Downloaded all photos as ZIP!');
+      });
+
+      // Guest upload handlers
+      el.dropZone.addEventListener('click', () => el.fileInput.click());
+      el.fileInput.addEventListener('change', (e) => {
+        handleFilesSelected(e.target.files);
+        el.fileInput.value = '';
+      });
+      el.dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        el.dropZone.classList.add('drop-active');
+      });
+      el.dropZone.addEventListener('dragleave', () => {
+        el.dropZone.classList.remove('drop-active');
+      });
+      el.dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        el.dropZone.classList.remove('drop-active');
+        handleFilesSelected(e.dataTransfer.files);
+      });
+
+      el.stagedGrid.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-remove-staged]');
+        if (!btn) return;
+        const idx = Number(btn.getAttribute('data-remove-staged'));
+        state.stagedFiles.splice(idx, 1);
+        renderStagedFiles();
+      });
+
+      el.clearStagedBtn.addEventListener('click', () => {
+        state.stagedFiles = [];
+        renderStagedFiles();
+      });
+
+      el.guestUploadForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const author = el.guestNameInput.value.trim();
+        if (!author) {
+          showToast('Please enter your name');
+          return;
+        }
+        if (state.stagedFiles.length === 0) {
+          showToast('Please select at least one photo');
+          return;
+        }
+        const caption = el.guestCaptionInput.value.trim();
+        const count = state.stagedFiles.length;
+        const formData = new FormData();
+        formData.append('room', state.roomCode);
+        formData.append('author', author);
+        formData.append('caption', caption);
+        state.stagedFiles.forEach(item => {
+          if (item.file) formData.append('photos', item.file, item.name || 'photo.jpg');
+        });
+
+        el.submitPhotosBtn.disabled = true;
+        try {
+          const res = await fetch('/api/photos', { method: 'POST', body: formData });
+          if (!res.ok) throw new Error('Upload failed');
+          state.stagedFiles = [];
+          el.guestCaptionInput.value = '';
+          renderStagedFiles();
+          await fetchFromServer();
+          showToast(`Sent ${count} photo${count > 1 ? 's' : ''} to the wall!`);
+          switchView('host');
+        } catch (err) {
+          el.submitPhotosBtn.disabled = false;
+          showToast('Upload failed — check server connection');
+        }
+      });
+
+      // Lightbox controls
+      el.lbCloseBtn.addEventListener('click', () => el.lightboxModal.classList.add('hidden'));
+      el.lightboxModal.addEventListener('click', (e) => {
+        if (e.target === el.lightboxModal) el.lightboxModal.classList.add('hidden');
+      });
+      el.lbPrevBtn.addEventListener('click', () => stepLightbox(-1));
+      el.lbNextBtn.addEventListener('click', () => stepLightbox(1));
+      el.lbLikeBtn.addEventListener('click', () => {
+        const photo = state.photos.find(p => p.id === state.lightboxId);
+        if (!photo) return;
+        photo.likes = (photo.likes || 0) + 1;
+        el.lbLikeCount.textContent = String(photo.likes);
+        saveState();
+        renderStatsAndFilters();
+        renderGallery();
+      });
+      el.lbDownloadBtn.addEventListener('click', () => {
+        const photo = state.photos.find(p => p.id === state.lightboxId);
+        if (photo) downloadSinglePhoto(photo);
+      });
+      el.lbDeleteBtn.addEventListener('click', () => {
+        state.photos = state.photos.filter(p => p.id !== state.lightboxId);
+        el.lightboxModal.classList.add('hidden');
+        saveState();
+        renderStatsAndFilters();
+        renderGallery();
+        showToast('Photo removed');
+      });
+
+      // Init
+      loadState();
+      try {
+        if (window.location.hash === '#guest') {
+          state.view = 'guest';
+        }
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('room')) {
+          state.roomCode = params.get('room').toUpperCase();
+        }
+      } catch (e) {}
+
+      state.photos = [];
+      renderAll();
+      switchView(state.view);
+      fetchFromServer();
+      startPolling();
+    })();
+  </script>
+</body>
+</html>
